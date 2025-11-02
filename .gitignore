@@ -1,0 +1,58 @@
+# Claude Code artifacts
+.claude/
+claude_desktop_config.json
+*.claude_workspace
+*_claude_task_*
+*_memory_bank_*
+.cursor/
+.vscode/
+CLAUDE.md
+COMPLETE_INTEGRATION_SUMMARY.md
+PHASE*.md
+
+# Arduino build artifacts
+*.hex
+*.bin
+*.elf
+*.eep
+*.lss
+*.map
+*.sym
+build/
+*.o
+*.a
+*.so
+*.obj
+
+# IDE files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+*.iml
+
+# Temporary files
+*.tmp
+*.bak
+*.log
+*.cache
+
+# OS files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Credentials and secrets (important!)
+secrets.h
+credentials.h
+config_local.h
+
+# Documentation artifacts (optional - remove if you want to include them)
+# *.pdf
+# *.docx
