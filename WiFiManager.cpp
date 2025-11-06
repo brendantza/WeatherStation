@@ -13,6 +13,7 @@ WiFiState WiFiManager::begin(const WeatherConfig& config) {
     currentState = WIFI_UNINITIALIZED;
     connectionAttempts = 0;
     lastAttemptTime = 0;
+    apModeStartTime = 0;
 
     Serial.println("WiFiManager: Initializing...");
 
@@ -126,6 +127,9 @@ WiFiState WiFiManager::connectToNetwork(const char* ssid, const char* pass) {
 void WiFiManager::startAPMode(const char* apName, const char* apPass) {
     Serial.println("WiFiManager: Starting Access Point mode");
 
+    // Record when AP mode started for timeout tracking
+    apModeStartTime = millis();
+
     // Set WiFi mode to Access Point
     WiFi.mode(WIFI_AP);
     delay(100);
@@ -217,4 +221,44 @@ IPAddress WiFiManager::getIPAddress() const {
     } else {
         return WiFi.localIP();
     }
+}
+
+/**
+ * Check if AP mode timeout has elapsed (5 minutes)
+ *
+ * @return true if currently in AP mode AND 5 minutes have passed
+ */
+bool WiFiManager::isAPTimeoutElapsed() const {
+    // Only check timeout if in AP mode
+    if (currentState != WIFI_AP_MODE) {
+        return false;
+    }
+
+    // If AP mode start time not set, not ready to timeout yet
+    if (apModeStartTime == 0) {
+        return false;
+    }
+
+    // Check if timeout has elapsed
+    unsigned long elapsedMs = millis() - apModeStartTime;
+    bool timeoutElapsed = elapsedMs >= AP_MODE_TIMEOUT_MS;
+
+    if (timeoutElapsed) {
+        Serial.printf("WiFiManager: AP mode timeout elapsed (%lu ms)\n", elapsedMs);
+    }
+
+    return timeoutElapsed;
+}
+
+/**
+ * Get time elapsed in AP mode
+ *
+ * @return Milliseconds since AP mode started, 0 if not in AP mode
+ */
+unsigned long WiFiManager::getAPModeElapsedTime() const {
+    if (currentState != WIFI_AP_MODE || apModeStartTime == 0) {
+        return 0;
+    }
+
+    return millis() - apModeStartTime;
 }

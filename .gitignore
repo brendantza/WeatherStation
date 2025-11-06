@@ -7,8 +7,13 @@ claude_desktop_config.json
 .cursor/
 .vscode/
 CLAUDE.md
-COMPLETE_INTEGRATION_SUMMARY.md
 PHASE*.md
+
+# Documentation to keep (removing from .gitignore)
+# COMPLETE_INTEGRATION_SUMMARY.md
+# AP_MODE_FEATURES.md
+# *DST*.md
+# *TIMEZONE*.md
 
 # Arduino build artifacts
 *.hex

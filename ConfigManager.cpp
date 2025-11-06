@@ -43,6 +43,7 @@ bool ConfigManager::loadConfig(WeatherConfig& config) {
     config.latitude = preferences.getFloat("lat", 0.0);
     config.longitude = preferences.getFloat("lon", 0.0);
     config.timezone_offset = preferences.getInt("tz_offset", 0);
+    preferences.getString("tz_name", config.timezone_name, sizeof(config.timezone_name));
 
     // Load display units
     config.temp_unit = preferences.getChar("temp_unit", 'C');
@@ -60,6 +61,10 @@ bool ConfigManager::loadConfig(WeatherConfig& config) {
     if (strlen(config.mdns_hostname) == 0) {
         strcpy(config.mdns_hostname, "weatherstation");  // Default hostname
     }
+
+    // Load DST settings
+    config.dst_enabled = preferences.getBool("dst_enabled", true);  // Default to enabled
+    config.is_currently_dst = preferences.getBool("is_dst", false);
 
     // Load system flags
     config.wifi_failures = preferences.getUChar("wifi_fail", 0);
@@ -88,6 +93,7 @@ bool ConfigManager::saveConfig(const WeatherConfig& config) {
     preferences.putFloat("lat", config.latitude);
     preferences.putFloat("lon", config.longitude);
     preferences.putInt("tz_offset", config.timezone_offset);
+    preferences.putString("tz_name", config.timezone_name);
 
     // Save display units
     preferences.putChar("temp_unit", config.temp_unit);
@@ -102,6 +108,10 @@ bool ConfigManager::saveConfig(const WeatherConfig& config) {
     // Save network discovery settings
     preferences.putBool("mdns_enabled", config.mdns_enabled);
     preferences.putString("mdns_host", config.mdns_hostname);
+
+    // Save DST settings
+    preferences.putBool("dst_enabled", config.dst_enabled);
+    preferences.putBool("is_dst", config.is_currently_dst);
 
     // Save system flags
     preferences.putUChar("wifi_fail", config.wifi_failures);
@@ -260,6 +270,48 @@ bool ConfigManager::updateHostname(const char* hostname) {
     preferences.putString("mdns_host", hostname);
 
     Serial.printf("ConfigManager: Hostname updated to '%s'\n", hostname);
+
+    return true;
+}
+
+/**
+ * Update timezone with DST support
+ */
+bool ConfigManager::updateTimezone(const char* timezone_name, bool dst_enabled) {
+    if (strlen(timezone_name) == 0 || strlen(timezone_name) > 63) {
+        Serial.println("ConfigManager: Invalid timezone name length (1-63 characters)");
+        return false;
+    }
+
+    // Store timezone name for DST detection
+    preferences.putString("tz_name", timezone_name);
+    preferences.putBool("dst_enabled", dst_enabled);
+
+    Serial.printf("ConfigManager: Timezone updated to '%s' (DST: %s)\n",
+                  timezone_name,
+                  dst_enabled ? "enabled" : "disabled");
+
+    return true;
+}
+
+/**
+ * Enable/disable automatic DST detection
+ */
+bool ConfigManager::setDSTEnabled(bool enabled) {
+    preferences.putBool("dst_enabled", enabled);
+
+    Serial.printf("ConfigManager: DST detection %s\n", enabled ? "enabled" : "disabled");
+
+    return true;
+}
+
+/**
+ * Update current DST status (cached)
+ */
+bool ConfigManager::setCurrentDSTStatus(bool is_dst) {
+    preferences.putBool("is_dst", is_dst);
+
+    Serial.printf("ConfigManager: DST status updated to %s\n", is_dst ? "active" : "inactive");
 
     return true;
 }

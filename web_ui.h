@@ -412,9 +412,62 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 <div class="input-hint">-180 to 180</div>
             </div>
             <div class="form-group">
-                <label for="timezone">Timezone Offset (seconds)</label>
-                <input type="number" id="timezone" step="3600" placeholder="-14400">
-                <div class="input-hint">Example: -14400 for EDT (UTC-4), -18000 for EST (UTC-5)</div>
+                <label for="timezone">Timezone (DST Auto-Detect)</label>
+                <select id="timezone">
+                    <option value="">-- Select Timezone --</option>
+                    <!-- North America -->
+                    <optgroup label="North America">
+                        <option value="America/New_York">New York (EST/EDT)</option>
+                        <option value="America/Chicago">Chicago (CST/CDT)</option>
+                        <option value="America/Denver">Denver (MST/MDT)</option>
+                        <option value="America/Los_Angeles">Los Angeles (PST/PDT)</option>
+                        <option value="America/Toronto">Toronto (EST/EDT)</option>
+                        <option value="America/Anchorage">Anchorage (AKST/AKDT)</option>
+                    </optgroup>
+                    <!-- South America -->
+                    <optgroup label="South America">
+                        <option value="America/Sao_Paulo">São Paulo (BRT/BRST)</option>
+                        <option value="America/Argentina/Buenos_Aires">Buenos Aires (ART)</option>
+                    </optgroup>
+                    <!-- Europe -->
+                    <optgroup label="Europe">
+                        <option value="Europe/London">London (GMT/BST)</option>
+                        <option value="Europe/Paris">Paris (CET/CEST)</option>
+                        <option value="Europe/Berlin">Berlin (CET/CEST)</option>
+                        <option value="Europe/Athens">Athens (EET/EEST)</option>
+                    </optgroup>
+                    <!-- Asia -->
+                    <optgroup label="Asia">
+                        <option value="Asia/Shanghai">Shanghai (CST)</option>
+                        <option value="Asia/Hong_Kong">Hong Kong (HKT)</option>
+                        <option value="Asia/Tokyo">Tokyo (JST)</option>
+                        <option value="Asia/Seoul">Seoul (KST)</option>
+                        <option value="Asia/Singapore">Singapore (SGT)</option>
+                        <option value="Asia/Bangkok">Bangkok (ICT)</option>
+                        <option value="Asia/Jakarta">Jakarta (WIB)</option>
+                        <option value="Asia/Kolkata">India (IST)</option>
+                        <option value="Asia/Karachi">Pakistan (PKT)</option>
+                        <option value="Asia/Dubai">Dubai (GST)</option>
+                        <option value="Asia/Dhaka">Dhaka (BST)</option>
+                    </optgroup>
+                    <!-- Oceania -->
+                    <optgroup label="Oceania">
+                        <option value="Australia/Sydney">Sydney (AEST/AEDT)</option>
+                        <option value="Australia/Melbourne">Melbourne (AEST/AEDT)</option>
+                        <option value="Australia/Brisbane">Brisbane (AEST)</option>
+                        <option value="Australia/Perth">Perth (AWST)</option>
+                        <option value="Pacific/Auckland">Auckland (NZST/NZDT)</option>
+                        <option value="Pacific/Fiji">Fiji (FJT)</option>
+                    </optgroup>
+                    <!-- Other -->
+                    <optgroup label="Other">
+                        <option value="Europe/Moscow">Moscow (MSK)</option>
+                        <option value="Africa/Cairo">Cairo (EET)</option>
+                        <option value="Africa/Johannesburg">East Africa (EAT)</option>
+                        <option value="Atlantic/Azores">Azores (AZOT/AZOST)</option>
+                    </optgroup>
+                </select>
+                <div class="input-hint">Automatically adjusts for DST in your region</div>
             </div>
             <button class="btn btn-primary" onclick="saveLocation()">Save Location</button>
         </div>
@@ -497,6 +550,44 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
 
     <script>
+        // Mapping of IANA timezone names for DST-aware regions
+        // These timezones have automatic DST detection
+        const TIMEZONE_NAMES = [
+            "America/New_York",
+            "America/Chicago",
+            "America/Denver",
+            "America/Los_Angeles",
+            "America/Toronto",
+            "America/Anchorage",
+            "America/Sao_Paulo",
+            "America/Argentina/Buenos_Aires",
+            "Europe/London",
+            "Europe/Paris",
+            "Europe/Berlin",
+            "Europe/Athens",
+            "Europe/Moscow",
+            "Asia/Shanghai",
+            "Asia/Hong_Kong",
+            "Asia/Tokyo",
+            "Asia/Seoul",
+            "Asia/Singapore",
+            "Asia/Bangkok",
+            "Asia/Jakarta",
+            "Asia/Kolkata",
+            "Asia/Karachi",
+            "Asia/Dubai",
+            "Asia/Dhaka",
+            "Africa/Cairo",
+            "Africa/Johannesburg",
+            "Australia/Sydney",
+            "Australia/Melbourne",
+            "Australia/Brisbane",
+            "Australia/Perth",
+            "Pacific/Auckland",
+            "Pacific/Fiji",
+            "Atlantic/Azores"
+        ];
+
         // Load status on page load
         window.addEventListener('DOMContentLoaded', loadStatus);
 
@@ -507,6 +598,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         function getSessionId() {
             const match = document.cookie.match(/session=([0-9A-F]{8})/i);
             return match ? match[1] : null;
+        }
+
+        // Helper function to check if a timezone name is valid
+        function isValidTimezone(tz_name) {
+            return TIMEZONE_NAMES.includes(tz_name);
         }
 
         async function loadStatus() {
@@ -539,7 +635,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 document.getElementById('ssid').value = data.wifi_ssid || '';
                 document.getElementById('latitude').value = data.latitude || '';
                 document.getElementById('longitude').value = data.longitude || '';
-                document.getElementById('timezone').value = data.timezone_offset || '';
+                document.getElementById('timezone').value = data.timezone_name || '';
                 document.getElementById('temp-unit').value = data.temp_unit || 'F';
                 document.getElementById('wind-unit').value = data.wind_unit || 'M';
                 document.getElementById('mdns-hostname').value = data.mdns_hostname || 'weatherstation';
@@ -607,10 +703,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         async function saveLocation() {
             const latitude = parseFloat(document.getElementById('latitude').value);
             const longitude = parseFloat(document.getElementById('longitude').value);
-            const timezone_offset = parseInt(document.getElementById('timezone').value);
+            const timezone_name = document.getElementById('timezone').value;
 
-            if (isNaN(latitude) || isNaN(longitude) || isNaN(timezone_offset)) {
-                showMessage('location-message', 'All fields are required', true);
+            if (isNaN(latitude) || isNaN(longitude) || !timezone_name) {
+                showMessage('location-message', 'All fields are required (including timezone)', true);
+                return;
+            }
+
+            if (!isValidTimezone(timezone_name)) {
+                showMessage('location-message', 'Selected timezone is not valid', true);
                 return;
             }
 
@@ -619,17 +720,18 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 const headers = {'Content-Type': 'application/json'};
                 if (sessionId) headers['X-Session-ID'] = sessionId;
 
+                // Send timezone name (server will auto-calculate offset with DST)
                 const resp = await fetch('/api/location', {
                     method: 'POST',
                     headers: headers,
-                    body: JSON.stringify({latitude, longitude, timezone_offset}),
+                    body: JSON.stringify({latitude, longitude, timezone_name}),
                     credentials: 'same-origin'
                 });
 
                 const result = await resp.json();
 
                 if (resp.ok) {
-                    showMessage('location-message', result.message || 'Location saved! Reboot required.');
+                    showMessage('location-message', result.message || 'Location saved with auto DST detection! Reboot required.');
                 } else {
                     showMessage('location-message', result.error || 'Failed to save', true);
                 }

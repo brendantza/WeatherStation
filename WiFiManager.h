@@ -81,10 +81,24 @@ public:
      */
     String getAPName() const { return apName; }
 
+    /**
+     * Check if AP mode timeout has elapsed (5 minutes)
+     * Should be called periodically in the main loop
+     * @return true if AP mode has been active for more than 5 minutes
+     */
+    bool isAPTimeoutElapsed() const;
+
+    /**
+     * Get time elapsed in AP mode in milliseconds
+     * @return Milliseconds since AP mode started, 0 if not in AP mode
+     */
+    unsigned long getAPModeElapsedTime() const;
+
 private:
     WiFiState currentState;          // Current state in the state machine
     uint8_t connectionAttempts;      // Number of connection attempts made
     unsigned long lastAttemptTime;   // Timestamp of last connection attempt
+    unsigned long apModeStartTime;   // Timestamp when AP mode was started
     String apName;                   // Stored AP name when in AP mode
 
     // Connection parameters
@@ -92,6 +106,7 @@ private:
     static const uint16_t RETRY_DELAY_MS = 2000;        // Base retry delay (2 seconds)
     static const uint16_t CONNECTION_TIMEOUT_MS = 10000; // Timeout per attempt (10 seconds)
     static const uint16_t MAX_BACKOFF_MS = 30000;       // Maximum backoff delay (30 seconds)
+    static const unsigned long AP_MODE_TIMEOUT_MS = 300000; // AP mode timeout: 5 minutes
 };
 
 #endif

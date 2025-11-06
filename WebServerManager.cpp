@@ -354,7 +354,13 @@ void WebServerManager::handleLocationUpdate() {
 
     float latitude = doc["latitude"].as<float>();
     float longitude = doc["longitude"].as<float>();
-    int timezone_offset = doc["timezone_offset"].as<int>();
+
+    // Check if timezone_name or timezone_offset is provided
+    bool has_tz_name = doc.containsKey("timezone_name") && !doc["timezone_name"].isNull();
+    bool has_tz_offset = doc.containsKey("timezone_offset");
+
+    const char* timezone_name = has_tz_name ? doc["timezone_name"].as<const char*>() : "";
+    int timezone_offset = has_tz_offset ? doc["timezone_offset"].as<int>() : 0;
 
     // Validate input
     if (latitude < -90 || latitude > 90) {
@@ -367,12 +373,27 @@ void WebServerManager::handleLocationUpdate() {
         return;
     }
 
-    // Update configuration
-    if (configMgr->updateLocation(latitude, longitude, timezone_offset)) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Location saved. Reboot required.\"}");
-        Serial.printf("Location updated: %.4f, %.4f, TZ=%d\n", latitude, longitude, timezone_offset);
-    } else {
-        server.send(500, "application/json", "{\"error\":\"Failed to save location\"}");
+    // If timezone name provided, update with timezone name and DST support
+    if (has_tz_name && strlen(timezone_name) > 0) {
+        // Store timezone name for DST detection
+        configMgr->updateTimezone(timezone_name, true);  // true = enable DST
+        // Still update location and offset for backward compatibility
+        configMgr->updateLocation(latitude, longitude, timezone_offset);
+
+        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Location saved with auto DST detection. Reboot required.\"}");
+        Serial.printf("Location updated: %.4f, %.4f, TZ=%s (auto DST)\n", latitude, longitude, timezone_name);
+    }
+    // Fallback to timezone offset if name not provided
+    else if (has_tz_offset) {
+        if (configMgr->updateLocation(latitude, longitude, timezone_offset)) {
+            server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Location saved (legacy offset mode). Reboot required.\"}");
+            Serial.printf("Location updated: %.4f, %.4f, TZ=%d\n", latitude, longitude, timezone_offset);
+        } else {
+            server.send(500, "application/json", "{\"error\":\"Failed to save location\"}");
+        }
+    }
+    else {
+        server.send(400, "application/json", "{\"error\":\"Timezone not provided\"}");
     }
 }
 

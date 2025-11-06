@@ -23,7 +23,8 @@ struct WeatherConfig {
     // Location Settings
     float latitude;               // Location latitude
     float longitude;              // Location longitude
-    int timezone_offset;          // Timezone offset in seconds from UTC
+    int timezone_offset;          // Timezone offset in seconds from UTC (legacy, for backward compat)
+    char timezone_name[64];       // Timezone name for DST detection (e.g., "America/New_York")
 
     // Display Units
     char temp_unit;               // Temperature unit: 'C' or 'F'
@@ -38,6 +39,10 @@ struct WeatherConfig {
     // Network Discovery
     bool mdns_enabled;            // Enable/disable mDNS (Avahi/Bonjour)
     char mdns_hostname[32];       // mDNS hostname (device.local)
+
+    // DST Settings
+    bool dst_enabled;             // Enable automatic DST detection
+    bool is_currently_dst;        // Current DST status (cached)
 
     // System Flags
     bool configured;              // True if device has been configured
@@ -128,6 +133,28 @@ public:
      * @return true if update successful
      */
     bool updateHostname(const char* hostname);
+
+    /**
+     * Update timezone with DST support
+     * @param timezone_name Timezone name (e.g., "America/New_York")
+     * @param dst_enabled Enable automatic DST detection
+     * @return true if update successful
+     */
+    bool updateTimezone(const char* timezone_name, bool dst_enabled = true);
+
+    /**
+     * Enable/disable automatic DST detection
+     * @param enabled True to enable, false to disable
+     * @return true if update successful
+     */
+    bool setDSTEnabled(bool enabled);
+
+    /**
+     * Update current DST status (cached)
+     * @param is_dst True if currently in DST
+     * @return true if update successful
+     */
+    bool setCurrentDSTStatus(bool is_dst);
 
 private:
     Preferences preferences;      // ESP32 Preferences object

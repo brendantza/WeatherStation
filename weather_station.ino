@@ -21,6 +21,7 @@
 #include "WiFiManager.h"       // WiFi connection with retry and AP fallback
 #include "ButtonHandler.h"     // Factory reset button handler
 #include "WebServerManager.h"  // Web server for configuration UI
+#include "DSTRules.h"          // DST detection and timezone rules
 
 DEPG0290BxS800FxX_BW weatherDisplay(5, 4, 3, 6, 2, 1, -1, 6000000); // rst,dc,cs,busy,sck,mosi,miso,frequency
 
@@ -45,6 +46,9 @@ unsigned long lastWeatherUpdate = 0;
 const unsigned long WEATHER_UPDATE_INTERVAL = 600000;  // 10 minutes
 unsigned long lastWiFiCheck = 0;
 const unsigned long WIFI_CHECK_INTERVAL = 30000;  // 30 seconds
+unsigned long lastDSTCheck = 0;
+const unsigned long DST_CHECK_INTERVAL = 3600000;  // 1 hour (3600000 ms)
+bool apTimeoutWarningShown = false;  // Track if we've shown the timeout warning
 
 // =======================================================================
 
@@ -171,6 +175,10 @@ void setup() {
     // Configure time with timezone offset
     configTime(config.timezone_offset, 0, config.ntp_server);
 
+    // Wait a moment for NTP to sync, then check/update DST
+    delay(2000);
+    updateDSTStatus();
+
     // Start web server in station mode
     webServer.begin(&configManager, 80);
     Serial.println("Web server started on port 80");
@@ -181,6 +189,9 @@ void setup() {
     wifiManager.startAPMode("WeatherStation-Setup", nullptr);
     currentWiFiState = WIFI_AP_MODE;
     displayAPMode();
+
+    // Configure time with timezone offset (for AP mode)
+    configTime(config.timezone_offset, 0, config.ntp_server);
 
     // Start mDNS responder if enabled
     if (config.mdns_enabled) {
@@ -437,6 +448,27 @@ void loop() {
     displayFactoryReset(progress);
   }
 
+  // Check AP mode timeout and reboot if exceeded
+  if (currentWiFiState == WIFI_AP_MODE) {
+    if (wifiManager.isAPTimeoutElapsed()) {
+      Serial.println("AP mode timeout reached - rebooting device");
+      displayAPTimeout();
+      delay(2000);
+      ESP.restart();
+    }
+
+    // Show timeout warning at 4 minutes (240000 ms)
+    unsigned long apElapsed = wifiManager.getAPModeElapsedTime();
+    if (apElapsed > 240000 && !apTimeoutWarningShown) {
+      Serial.println("AP mode timeout warning - 1 minute remaining");
+      apTimeoutWarningShown = true;
+      displayAPTimeoutWarning();
+    }
+  } else {
+    // Reset warning flag when leaving AP mode
+    apTimeoutWarningShown = false;
+  }
+
   // Monitor WiFi connection (every 30 seconds)
   if (millis() - lastWiFiCheck > WIFI_CHECK_INTERVAL) {
     if (currentWiFiState == WIFI_CONNECTED) {
@@ -447,10 +479,17 @@ void loop() {
         Serial.println("Lost WiFi connection, switching to AP mode");
         wifiManager.startAPMode("WeatherStation-Setup", nullptr);
         currentWiFiState = WIFI_AP_MODE;
+        apTimeoutWarningShown = false;
         displayAPMode();
       }
     }
     lastWiFiCheck = millis();
+  }
+
+  // Check DST status periodically (every 1 hour)
+  if (millis() - lastDSTCheck > DST_CHECK_INTERVAL) {
+    updateDSTStatus();
+    lastDSTCheck = millis();
   }
 
   // Handle web server requests
@@ -505,6 +544,40 @@ void displayAPMode() {
 }
 
 /**
+ * Display AP mode timeout warning (1 minute remaining)
+ */
+void displayAPTimeoutWarning() {
+  weatherDisplay.clear();
+  weatherDisplay.setFont(ArialMT_Plain_16);
+  weatherDisplay.drawString(20, 20, "TIMEOUT WARNING");
+
+  weatherDisplay.setFont(ArialMT_Plain_10);
+  weatherDisplay.drawString(20, 50, "AP Mode will reboot in");
+  weatherDisplay.setFont(ArialMT_Plain_16);
+  weatherDisplay.drawString(40, 70, "1 MINUTE");
+
+  weatherDisplay.setFont(ArialMT_Plain_10);
+  weatherDisplay.drawString(20, 100, "Configure WiFi to continue");
+
+  weatherDisplay.display();
+}
+
+/**
+ * Display AP mode timeout message
+ */
+void displayAPTimeout() {
+  weatherDisplay.clear();
+  weatherDisplay.setFont(ArialMT_Plain_16);
+  weatherDisplay.drawString(40, 30, "REBOOTING...");
+
+  weatherDisplay.setFont(ArialMT_Plain_10);
+  weatherDisplay.drawString(20, 70, "AP timeout reached.");
+  weatherDisplay.drawString(20, 90, "Please reconfigure WiFi.");
+
+  weatherDisplay.display();
+}
+
+/**
  * Display factory reset progress
  */
 void displayFactoryReset(uint8_t progress) {
@@ -552,6 +625,59 @@ void performFactoryReset() {
 }
 
 /**
+ * Check and update DST status based on current date
+ * Automatically adjusts timezone offset if DST is active
+ */
+void updateDSTStatus() {
+  if (!config.dst_enabled) {
+    Serial.println("DST: Auto-detection disabled");
+    return;
+  }
+
+  // Get current date from system
+  time_t now = time(nullptr);
+  struct tm timeinfo = *localtime(&now);
+
+  // Get DST rule for this timezone
+  const DSTRule* rule = DSTDetector::findDSTRule(config.timezone_name);
+
+  if (rule == nullptr) {
+    Serial.printf("DST: No rule found for timezone '%s'\n", config.timezone_name);
+    return;
+  }
+
+  // Check if currently in DST period
+  bool was_dst = config.is_currently_dst;
+  bool is_now_dst = DSTDetector::isInDST(*rule,
+                                          timeinfo.tm_year + 1900,
+                                          timeinfo.tm_mon + 1,
+                                          timeinfo.tm_mday);
+
+  // Update timezone offset if DST status changed
+  if (is_now_dst != was_dst) {
+    config.is_currently_dst = is_now_dst;
+    config.timezone_offset = DSTDetector::getEffectiveOffset(*rule,
+                                                              timeinfo.tm_year + 1900,
+                                                              timeinfo.tm_mon + 1,
+                                                              timeinfo.tm_mday);
+
+    // Apply new timezone offset to system
+    configTime(config.timezone_offset, 0, config.ntp_server);
+
+    // Save updated DST status
+    configManager.setCurrentDSTStatus(is_now_dst);
+
+    Serial.printf("DST: Status changed - now %s (offset: %d seconds)\n",
+                  is_now_dst ? "ACTIVE" : "INACTIVE",
+                  config.timezone_offset);
+  } else {
+    Serial.printf("DST: Currently %s (offset: %d seconds)\n",
+                  is_now_dst ? "ACTIVE" : "INACTIVE",
+                  config.timezone_offset);
+  }
+}
+
+/**
  * Set default configuration values
  * Called on first boot or after factory reset
  */
@@ -563,6 +689,7 @@ void setDefaultConfig() {
   config.latitude = 39.10;
   config.longitude = -78.25;
   config.timezone_offset = -14400;  // EDT (-4 hours)
+  strcpy(config.timezone_name, "America/New_York");  // Default timezone name
 
   config.temp_unit = 'F';  // Fahrenheit
   config.wind_unit = 'M';  // mph
@@ -572,6 +699,9 @@ void setDefaultConfig() {
 
   config.mdns_enabled = true;  // Enable mDNS by default
   strcpy(config.mdns_hostname, "weatherstation");  // Default hostname
+
+  config.dst_enabled = true;  // Enable automatic DST by default
+  config.is_currently_dst = false;
 
   config.configured = true;
   config.wifi_failures = 0;
