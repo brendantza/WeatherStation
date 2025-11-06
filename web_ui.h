@@ -378,6 +378,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 <span class="status-label">Uptime:</span>
                 <span class="status-value" id="uptime">-</span>
             </div>
+            <div class="status-item">
+                <span class="status-label">Timezone:</span>
+                <span class="status-value" id="current-timezone">-</span>
+            </div>
         </div>
 
         <!-- WiFi Settings -->
@@ -414,7 +418,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
             <div class="form-group">
                 <label for="timezone">Timezone (DST Auto-Detect)</label>
                 <select id="timezone">
-                    <option value="">-- Select Timezone --</option>
+                    <option value="" disabled hidden>-- Select Timezone --</option>
                     <!-- North America -->
                     <optgroup label="North America">
                         <option value="America/New_York">New York (EST/EDT)</option>
@@ -538,6 +542,57 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
             <button class="btn btn-primary" onclick="rebootDevice()">Reboot Device</button>
         </div>
 
+        <!-- Firmware Update -->
+        <div class="card">
+            <h2>Firmware Update</h2>
+            <div id="firmware-message" class="message"></div>
+            <p style="margin: 10px 0; color: #666;">Update the device firmware with a new .bin file. Device will reboot automatically after successful update.</p>
+
+            <div class="firmware-upload-area" id="firmware-upload-area" style="
+                border: 2px dashed #ccc;
+                border-radius: 8px;
+                padding: 30px;
+                text-align: center;
+                cursor: pointer;
+                transition: all 0.3s ease;
+                margin: 15px 0;
+                background-color: #f9f9f9;
+            ">
+                <div id="upload-icon" style="font-size: 40px; margin-bottom: 10px;">📁</div>
+                <p style="margin: 10px 0; font-weight: bold; color: #333;">Click to select or drag &amp; drop firmware file</p>
+                <p style="margin: 5px 0; color: #666; font-size: 12px;">Only .bin files accepted (max 3MB)</p>
+                <input type="file" id="firmware-file" accept=".bin" style="display: none;" onchange="selectFirmwareFile(event)">
+            </div>
+
+            <div id="firmware-progress-container" style="display: none; margin: 20px 0;">
+                <div style="margin: 10px 0;">
+                    <span id="firmware-status" style="font-weight: bold; color: #333;">Uploading...</span>
+                    <span id="firmware-percent" style="float: right; color: #666;">0%</span>
+                </div>
+                <div style="
+                    width: 100%;
+                    height: 24px;
+                    background-color: #e0e0e0;
+                    border-radius: 4px;
+                    overflow: hidden;
+                    margin: 10px 0;
+                ">
+                    <div id="firmware-progress-bar" style="
+                        width: 0%;
+                        height: 100%;
+                        background: linear-gradient(90deg, #4CAF50, #45a049);
+                        transition: width 0.3s ease;
+                    "></div>
+                </div>
+                <div id="firmware-details" style="font-size: 12px; color: #666; margin-top: 10px;">
+                    <div>Uploaded: <span id="firmware-bytes">0</span> / <span id="firmware-total">0</span> bytes</div>
+                </div>
+            </div>
+
+            <button class="btn btn-primary" id="firmware-upload-btn" onclick="uploadFirmware()" style="display: none;">Upload Firmware</button>
+            <button class="btn btn-danger" id="firmware-cancel-btn" onclick="cancelFirmwareUpload()" style="display: none;">Cancel Upload</button>
+        </div>
+
         <!-- Factory Reset -->
         <div class="card">
             <h2>Danger Zone</h2>
@@ -630,6 +685,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 document.getElementById('mode').textContent = data.mode;
                 document.getElementById('ip').textContent = data.ip;
                 document.getElementById('uptime').textContent = formatUptime(data.uptime);
+                document.getElementById('current-timezone').textContent = data.timezone_name || '-';
 
                 // Populate form fields
                 document.getElementById('ssid').value = data.wifi_ssid || '';
@@ -905,6 +961,179 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 setTimeout(() => {
                     window.location.reload();
                 }, 10000);
+            }
+        }
+
+        // Firmware update variables
+        let firmwareFile = null;
+        let isUploading = false;
+
+        // Setup drag and drop for firmware
+        document.addEventListener('DOMContentLoaded', function() {
+            const uploadArea = document.getElementById('firmware-upload-area');
+            if (!uploadArea) return;
+
+            // Click to select file
+            uploadArea.addEventListener('click', () => {
+                document.getElementById('firmware-file').click();
+            });
+
+            // Drag and drop
+            uploadArea.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                uploadArea.style.borderColor = '#4CAF50';
+                uploadArea.style.backgroundColor = '#f0f8f0';
+            });
+
+            uploadArea.addEventListener('dragleave', () => {
+                uploadArea.style.borderColor = '#ccc';
+                uploadArea.style.backgroundColor = '#f9f9f9';
+            });
+
+            uploadArea.addEventListener('drop', (e) => {
+                e.preventDefault();
+                uploadArea.style.borderColor = '#ccc';
+                uploadArea.style.backgroundColor = '#f9f9f9';
+
+                const files = e.dataTransfer.files;
+                if (files.length > 0) {
+                    const file = files[0];
+                    if (file.name.endsWith('.bin')) {
+                        selectFirmwareFileObject(file);
+                    } else {
+                        showMessage('firmware-message', 'Only .bin files are accepted', true);
+                    }
+                }
+            });
+        });
+
+        function selectFirmwareFile(event) {
+            const file = event.target.files[0];
+            if (file) {
+                selectFirmwareFileObject(file);
+            }
+        }
+
+        function selectFirmwareFileObject(file) {
+            // Validate file size (max 3MB)
+            const maxSize = 3 * 1024 * 1024;  // 3MB
+            if (file.size > maxSize) {
+                showMessage('firmware-message', `File too large. Maximum size is 3MB (yours is ${(file.size / 1024 / 1024).toFixed(2)}MB)`, true);
+                return;
+            }
+
+            if (!file.name.endsWith('.bin')) {
+                showMessage('firmware-message', 'Only .bin files are accepted', true);
+                return;
+            }
+
+            firmwareFile = file;
+            document.getElementById('firmware-upload-area').style.display = 'none';
+            document.getElementById('firmware-upload-btn').style.display = 'inline-block';
+
+            showMessage('firmware-message', `Selected: ${file.name} (${(file.size / 1024).toFixed(2)} KB)`);
+        }
+
+        async function uploadFirmware() {
+            if (!firmwareFile) {
+                showMessage('firmware-message', 'Please select a firmware file first', true);
+                return;
+            }
+
+            if (isUploading) {
+                showMessage('firmware-message', 'Upload already in progress', true);
+                return;
+            }
+
+            isUploading = true;
+            document.getElementById('firmware-upload-btn').style.display = 'none';
+            document.getElementById('firmware-cancel-btn').style.display = 'inline-block';
+            document.getElementById('firmware-progress-container').style.display = 'block';
+            document.getElementById('firmware-status').textContent = 'Uploading firmware...';
+            showMessage('firmware-message', 'Uploading ' + (firmwareFile.size / 1024).toFixed(0) + ' KB...');
+
+            try {
+                console.log('Uploading firmware: ' + firmwareFile.name + ' (' + firmwareFile.size + ' bytes)');
+
+                // Create FormData for multipart/form-data upload
+                const formData = new FormData();
+                formData.append('firmware', firmwareFile);
+
+                // Upload with session authentication
+                const sessionId = getSessionId();
+                const options = {
+                    method: 'POST',
+                    body: formData
+                };
+
+                if (sessionId) {
+                    options.headers = {
+                        'X-Session-ID': sessionId
+                    };
+                }
+
+                const response = await fetch('/api/firmware', options);
+
+                console.log('Response status: ' + response.status);
+
+                // Update progress
+                document.getElementById('firmware-progress-bar').style.width = '100%';
+                document.getElementById('firmware-percent').textContent = '100%';
+                document.getElementById('firmware-bytes').textContent = (firmwareFile.size / 1024).toFixed(0);
+                document.getElementById('firmware-total').textContent = (firmwareFile.size / 1024).toFixed(0);
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    console.error('Error response: ' + errorText);
+                    showMessage('firmware-message', 'Upload failed: HTTP ' + response.status, true);
+                    isUploading = false;
+                    document.getElementById('firmware-upload-btn').style.display = 'inline-block';
+                    document.getElementById('firmware-cancel-btn').style.display = 'none';
+                    return;
+                }
+
+                const result = await response.json();
+                console.log('Upload result:', result);
+
+                if (result.status === 'error') {
+                    showMessage('firmware-message', 'Error: ' + (result.error || 'Unknown error'), true);
+                    isUploading = false;
+                    document.getElementById('firmware-upload-btn').style.display = 'inline-block';
+                    document.getElementById('firmware-cancel-btn').style.display = 'none';
+                    return;
+                }
+
+                // Success!
+                document.getElementById('firmware-status').textContent = 'Update successful! Device rebooting...';
+                showMessage('firmware-message', 'Firmware update complete. Device is rebooting...');
+                document.getElementById('firmware-upload-btn').style.display = 'none';
+                document.getElementById('firmware-cancel-btn').style.display = 'none';
+
+                // Show reconnection message after delay
+                setTimeout(() => {
+                    showMessage('firmware-message', 'Device should be back online in 30 seconds. Refresh the page to reconnect.');
+                }, 5000);
+
+            } catch (error) {
+                console.error('Upload error:', error);
+                showMessage('firmware-message', 'Upload failed: ' + error.message, true);
+                isUploading = false;
+                document.getElementById('firmware-upload-btn').style.display = 'inline-block';
+                document.getElementById('firmware-cancel-btn').style.display = 'none';
+            }
+        }
+
+        function cancelFirmwareUpload() {
+            if (confirm('Cancel firmware upload?')) {
+                isUploading = false;
+                firmwareFile = null;
+                document.getElementById('firmware-upload-area').style.display = 'block';
+                document.getElementById('firmware-upload-btn').style.display = 'none';
+                document.getElementById('firmware-cancel-btn').style.display = 'none';
+                document.getElementById('firmware-progress-container').style.display = 'none';
+                document.getElementById('firmware-progress-bar').style.width = '0%';
+                document.getElementById('firmware-percent').textContent = '0%';
+                showMessage('firmware-message', 'Upload cancelled');
             }
         }
 

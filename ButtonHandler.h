@@ -23,9 +23,9 @@ class ButtonHandler {
 public:
     /**
      * Initialize button handler
-     * @param pin GPIO pin number (default: 17, fallback: 0)
+     * @param pin GPIO pin number (default: 21, fallback: 0)
      */
-    void begin(uint8_t pin = 17);
+    void begin(uint8_t pin = 21);
 
     /**
      * Update button state - call in loop()

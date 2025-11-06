@@ -6,6 +6,7 @@
 
 #include "WebServerManager.h"
 #include "web_ui.h"
+#include "DSTRules.h"
 #include <WiFi.h>
 
 // Session expiry duration (24 hours in milliseconds)
@@ -37,6 +38,12 @@ void WebServerManager::begin(ConfigManager* configMgr, uint16_t port) {
     server.on("/api/hostname", HTTP_POST, [this]() { handleHostnameUpdate(); });
     server.on("/api/reboot", HTTP_POST, [this]() { handleReboot(); });
     server.on("/api/reset", HTTP_POST, [this]() { handleFactoryReset(); });
+    // Firmware upload with streaming handler to avoid buffering entire file
+    server.on("/api/firmware", HTTP_POST,
+        [this]() { handleFirmwareUpload(); },
+        [this]() { handleFirmwareUploadData(); }
+    );
+    server.on("/api/firmware/status", HTTP_GET, [this]() { handleFirmwareStatus(); });
     server.onNotFound([this]() { handleNotFound(); });
 
     // Start server
@@ -201,6 +208,7 @@ void WebServerManager::handleStatus() {
     doc["latitude"] = config.latitude;
     doc["longitude"] = config.longitude;
     doc["timezone_offset"] = config.timezone_offset;
+    doc["timezone_name"] = config.timezone_name;
     doc["temp_unit"] = String(config.temp_unit);
     doc["wind_unit"] = String(config.wind_unit);
     doc["ntp_server"] = config.ntp_server;
@@ -377,11 +385,32 @@ void WebServerManager::handleLocationUpdate() {
     if (has_tz_name && strlen(timezone_name) > 0) {
         // Store timezone name for DST detection
         configMgr->updateTimezone(timezone_name, true);  // true = enable DST
-        // Still update location and offset for backward compatibility
+
+        // Calculate the correct timezone offset based on timezone name and current date
+        // This is needed so the offset is set correctly even before first boot completes
+        time_t now = time(nullptr);
+        struct tm timeinfo = *localtime(&now);
+
+        // Find the DST rule for this timezone
+        // Note: Must include DSTRules.h for this to work
+        const DSTRule* rule = DSTDetector::findDSTRule(timezone_name);
+        if (rule != nullptr) {
+            // Calculate effective offset based on current date and DST status
+            timezone_offset = DSTDetector::getEffectiveOffset(*rule,
+                                                              timeinfo.tm_year + 1900,
+                                                              timeinfo.tm_mon + 1,
+                                                              timeinfo.tm_mday);
+            Serial.printf("Calculated offset for %s: %d seconds\n", timezone_name, timezone_offset);
+        } else {
+            Serial.printf("Warning: No DST rule found for %s, using offset 0\n", timezone_name);
+            timezone_offset = 0;
+        }
+
+        // Update location with calculated offset
         configMgr->updateLocation(latitude, longitude, timezone_offset);
 
         server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Location saved with auto DST detection. Reboot required.\"}");
-        Serial.printf("Location updated: %.4f, %.4f, TZ=%s (auto DST)\n", latitude, longitude, timezone_name);
+        Serial.printf("Location updated: %.4f, %.4f, TZ=%s (offset: %d seconds)\n", latitude, longitude, timezone_name, timezone_offset);
     }
     // Fallback to timezone offset if name not provided
     else if (has_tz_offset) {
@@ -631,6 +660,186 @@ String WebServerManager::getClientIP() {
         return server.header("X-Forwarded-For");
     }
     return server.client().remoteIP().toString();
+}
+
+/**
+ * Handle firmware upload streaming data
+ * Called as binary chunks arrive from client
+ */
+void WebServerManager::handleFirmwareUploadData() {
+    HTTPUpload& upload = server.upload();
+
+    // Check upload status
+    if (upload.status == UPLOAD_FILE_START) {
+        // Verify authentication
+        if (!checkAuth()) {
+            Serial.println("OTA: Upload rejected - authentication failed");
+            firmwareUpload.hasError = true;
+            firmwareUpload.errorMessage = "Authentication required";
+            return;
+        }
+
+        Serial.println("OTA: Firmware upload request received");
+        Serial.printf("OTA: Upload started, filename: %s\n", upload.filename.c_str());
+
+        // Initialize upload state - we don't know final size yet in multipart
+        firmwareUpload.expectedSize = 3145728;  // Max allowed size
+        firmwareUpload.receivedSize = 0;
+        firmwareUpload.authenticated = true;
+        firmwareUpload.hasError = false;
+        firmwareUpload.lastLog = millis();
+
+        // Start firmware update - use max size for now
+        if (!FirmwareUpdater::start(firmwareUpload.expectedSize)) {
+            Serial.printf("OTA: Failed to start: %s\n", FirmwareUpdater::lastError.c_str());
+            firmwareUpload.hasError = true;
+            firmwareUpload.errorMessage = FirmwareUpdater::lastError;
+            Update.abort();
+            return;
+        }
+
+        Serial.println("OTA: Firmware update started");
+
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+        // Data chunk received
+        if (firmwareUpload.hasError) {
+            return;
+        }
+
+        // Check if chunk is valid
+        if (upload.currentSize == 0) {
+            return;
+        }
+
+        // Check size limit before writing
+        if (firmwareUpload.receivedSize + upload.currentSize > 3145728) {
+            Serial.printf("OTA: Firmware too large! Received %u, trying to add %u\n",
+                firmwareUpload.receivedSize, upload.currentSize);
+            firmwareUpload.hasError = true;
+            firmwareUpload.errorMessage = "Firmware too large";
+            Update.abort();
+            return;
+        }
+
+        // Write chunk to firmware
+        size_t written = FirmwareUpdater::write(upload.buf, upload.currentSize);
+
+        if (written != upload.currentSize) {
+            Serial.printf("OTA: Write error - wrote %u of %u bytes\n", written, upload.currentSize);
+            firmwareUpload.hasError = true;
+            firmwareUpload.errorMessage = "Write failed";
+            Update.abort();
+            return;
+        }
+
+        firmwareUpload.receivedSize += written;
+
+        // Log progress every second
+        if (millis() - firmwareUpload.lastLog > 1000) {
+            Serial.printf("OTA: Received %u bytes\n", firmwareUpload.receivedSize);
+            firmwareUpload.lastLog = millis();
+        }
+
+    } else if (upload.status == UPLOAD_FILE_END) {
+        // Upload complete - size is now known
+        Serial.printf("OTA: Upload complete, received %u bytes\n", firmwareUpload.receivedSize);
+        firmwareUpload.expectedSize = firmwareUpload.receivedSize;
+
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        // Upload aborted
+        Serial.println("OTA: Upload aborted");
+        firmwareUpload.hasError = true;
+        firmwareUpload.errorMessage = "Upload aborted";
+        Update.abort();
+    }
+}
+
+/**
+ * Handle firmware upload completion
+ * Called after all data has been received and upload handler finishes
+ */
+void WebServerManager::handleFirmwareUpload() {
+    // If no upload happened, nothing to do
+    if (firmwareUpload.expectedSize == 0) {
+        return;
+    }
+
+    // Check if upload had errors
+    if (firmwareUpload.hasError) {
+        DynamicJsonDocument response(128);
+        response["error"] = firmwareUpload.errorMessage;
+        response["status"] = "error";
+        String json;
+        serializeJson(response, json);
+        server.send(400, "application/json", json);
+
+        firmwareUpload.expectedSize = 0;
+        firmwareUpload.authenticated = false;
+        return;
+    }
+
+    // Check if we got all the data
+    if (firmwareUpload.receivedSize != firmwareUpload.expectedSize) {
+        Serial.printf("OTA: Size mismatch! Expected %u but got %u bytes\n",
+            firmwareUpload.expectedSize, firmwareUpload.receivedSize);
+        server.send(400, "application/json",
+            "{\"error\":\"Size mismatch\"}");
+
+        Update.abort();
+        firmwareUpload.expectedSize = 0;
+        firmwareUpload.authenticated = false;
+        return;
+    }
+
+    Serial.printf("OTA: All data received, finalizing update...\n");
+
+    // Finalize and validate firmware
+    if (!FirmwareUpdater::finish()) {
+        DynamicJsonDocument response(128);
+        response["error"] = FirmwareUpdater::lastError;
+        response["status"] = "error";
+        String json;
+        serializeJson(response, json);
+        server.send(400, "application/json", json);
+
+        firmwareUpload.expectedSize = 0;
+        firmwareUpload.authenticated = false;
+        return;
+    }
+
+    // Success - send response
+    DynamicJsonDocument response(256);
+    response["status"] = "success";
+    response["message"] = "Firmware update successful. Device rebooting...";
+    String json;
+    serializeJson(response, json);
+    server.send(200, "application/json", json);
+
+    Serial.println("OTA: Update successful, rebooting in 1 second...");
+
+    // Reset state
+    firmwareUpload.expectedSize = 0;
+    firmwareUpload.authenticated = false;
+
+    delay(1000);
+    ESP.restart();
+}
+
+/**
+ * Get firmware upload progress
+ * Simple status endpoint
+ */
+void WebServerManager::handleFirmwareStatus() {
+    if (!checkAuth()) {
+        sendAuthRequired();
+        return;
+    }
+
+    DynamicJsonDocument response(128);
+    response["status"] = "idle";
+    String json;
+    serializeJson(response, json);
+    server.send(200, "application/json", json);
 }
 
 /**

@@ -8,8 +8,8 @@
  * - Initial state variables
  * - Active LOW logic (button grounds the pin when pressed)
  *
- * @param pin GPIO pin number (default: 17)
- *            If GPIO 17 is not available on VME290, use GPIO 0 (BOOT button)
+ * @param pin GPIO pin number (default: 21)
+ *            Configured for factory reset button on VME290
  */
 void ButtonHandler::begin(uint8_t pin) {
     this->buttonPin = pin;
@@ -55,7 +55,7 @@ void ButtonHandler::update() {
         isPressed = true;
         longPressTriggered = false;
 
-        Serial.println("ButtonHandler: Button pressed");
+        Serial.printf("ButtonHandler: Button pressed on GPIO %d\n", buttonPin);
         Serial.println("ButtonHandler: Hold for 5 seconds to factory reset...");
     }
 
@@ -64,7 +64,7 @@ void ButtonHandler::update() {
         isPressed = false;
         unsigned long pressDuration = now - pressStartTime;
 
-        Serial.printf("ButtonHandler: Button released after %lu ms\n", pressDuration);
+        Serial.printf("ButtonHandler: Button released on GPIO %d after %lu ms\n", buttonPin, pressDuration);
 
         // If released before long press threshold
         if (!longPressTriggered) {

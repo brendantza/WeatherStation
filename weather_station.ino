@@ -118,7 +118,7 @@ void setup() {
   Serial.printf("Config loaded - SSID: %s\n", config.wifi_ssid);
 
   // Initialize button handler
-  buttonHandler.begin(17);  // GPIO 17 for factory reset button
+  buttonHandler.begin(21);  // GPIO 21 for factory reset button
 
   // Initialize WiFi using WiFiManager with retry logic and AP fallback
   weatherDisplay.clear();
@@ -683,8 +683,9 @@ void updateDSTStatus() {
  */
 void setDefaultConfig() {
   // Copy the existing hardcoded values as defaults
-  strcpy(config.wifi_ssid, "weather");
-  strcpy(config.wifi_password, "password");
+  // NOTE: Don't set a default SSID - device should start in AP mode on factory reset
+  strcpy(config.wifi_ssid, "");
+  strcpy(config.wifi_password, "");
 
   config.latitude = 39.10;
   config.longitude = -78.25;

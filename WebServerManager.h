@@ -12,6 +12,7 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include "ConfigManager.h"
+#include "FirmwareUpdater.h"
 
 /**
  * WebSession structure
@@ -21,6 +22,19 @@ struct WebSession {
     uint32_t sessionId;       // Random session identifier
     unsigned long expiry;     // Expiry timestamp (millis)
     bool authenticated;       // Authentication status
+};
+
+/**
+ * FirmwareUploadState structure
+ * Tracks firmware upload progress and validation
+ */
+struct FirmwareUploadState {
+    size_t expectedSize;      // Total firmware size from header
+    size_t receivedSize;      // Bytes received so far
+    bool authenticated;       // Whether upload is authenticated
+    bool hasError;            // Whether an error occurred
+    String errorMessage;      // Error message if any
+    unsigned long lastLog;    // Last progress log timestamp
 };
 
 /**
@@ -51,6 +65,7 @@ private:
     WebServer server;                     // ESP32 web server instance
     ConfigManager* configMgr;             // Configuration manager reference
     std::vector<WebSession> sessions;     // Active sessions list
+    FirmwareUploadState firmwareUpload;   // Firmware upload state tracker
 
     // Authentication methods
     bool checkAuth();                     // Validate session cookie
@@ -70,6 +85,9 @@ private:
     void handleHostnameUpdate();          // Update mDNS hostname
     void handleReboot();                  // Reboot device
     void handleFactoryReset();            // Factory reset device
+    void handleFirmwareUpload();          // Firmware OTA complete handler
+    void handleFirmwareUploadData();      // Firmware OTA data streaming handler
+    void handleFirmwareStatus();          // Get firmware upload status
     void handleNotFound();                // 404 handler
 
     // Helper methods
