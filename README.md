@@ -29,14 +29,20 @@ A comprehensive weather station built for Heltec ESP32 boards with E-ink display
 - **Reconnection Monitoring**: Automatic reconnection every 30 seconds
 
 ### Physical Controls
-- **Factory Reset Button**: GPIO 17 long-press (5 seconds) with progress bar
+- **Factory Reset Button**: GPIO 21 long-press (5 seconds) with progress bar
 - **Web-based Reboot**: Restart device from web interface
+
+### Advanced Features
+- **Timezone Management**: IANA timezone names with automatic DST detection
+- **OTA Firmware Updates**: Update firmware directly from web interface
+- **AP Mode Auto-Reboot**: Automatically reboot from AP mode after 5 minutes to reconnect to WiFi
+- **DST Automatic Detection**: Intelligently handles daylight saving time transitions
 
 ## Hardware Requirements
 
 - **Heltec ESP32 Board**: WiFi LoRa 32 (V3) or compatible VME290 series
 - **E-ink Display**: DEPG0290BxS800FxX_BW (296x128 pixels)
-- **Button**: Connected to GPIO 17 for factory reset
+- **Button**: Connected to GPIO 21 for factory reset (short press) and firmware upload trigger
 - **USB Cable**: For programming and power
 
 ## Software Requirements
@@ -89,16 +95,17 @@ A comprehensive weather station built for Heltec ESP32 boards with E-ink display
 
 ### Default Configuration
 
-```cpp
+```
 SSID: "weather"
 Password: "password"
 Location: 39.10, -78.25 (Winchester, VA)
-Timezone: -14400 seconds (EDT)
+Timezone: "America/New_York" (with automatic DST detection)
 Temp Unit: Fahrenheit
 Wind Unit: mph
 Admin Password: "admin"
 mDNS Hostname: "weatherstation"
 mDNS Enabled: true
+AP Mode Auto-Reboot: Enabled (5 minutes)
 ```
 
 **⚠️ IMPORTANT**: Change default WiFi credentials and admin password before deployment!
@@ -113,12 +120,13 @@ mDNS Enabled: true
 ### Configuration Sections
 
 1. **WiFi Settings**: Configure network credentials
-2. **Location Settings**: Set latitude, longitude, timezone offset
+2. **Location Settings**: Set latitude, longitude, and timezone (with automatic DST detection)
 3. **Display Units**: Choose temperature and wind speed units
 4. **Admin Password**: Change web interface password
 5. **Network Discovery**: Configure mDNS hostname and enable/disable
-6. **System Control**: Reboot device from web interface
-7. **Danger Zone**: Factory reset (requires confirmation)
+6. **Firmware Update**: Upload `.bin` files for over-the-air (OTA) updates
+7. **System Control**: Reboot device from web interface
+8. **Danger Zone**: Factory reset (requires confirmation)
 
 ## Architecture
 
@@ -150,11 +158,15 @@ weather_station/
 ├── WiFiManager.h            # WiFi connection interface
 ├── WiFiManager.cpp          # Retry logic and AP fallback
 ├── ButtonHandler.h          # Factory reset button interface
-├── ButtonHandler.cpp        # Long-press detection
+├── ButtonHandler.cpp        # Long-press detection with serial logging
 ├── WebServerManager.h       # Web server interface
-├── WebServerManager.cpp     # HTTP endpoints and auth
-├── web_ui.h                 # Embedded HTML/CSS/JS
-├── images.h                 # Weather icon bitmaps (XBM)
+├── WebServerManager.cpp     # HTTP endpoints and authentication
+├── FirmwareUpdater.h        # OTA firmware update interface
+├── FirmwareUpdater.cpp      # Firmware flashing wrapper
+├── DSTRules.h              # DST rule definitions for timezones
+├── DSTRules.cpp            # Automatic DST detection logic
+├── web_ui.h                # Embedded HTML/CSS/JS web interface
+├── images.h                # Weather icon bitmaps (XBM format)
 └── README.md               # This file
 ```
 
@@ -183,11 +195,13 @@ All endpoints except `/` and `/api/login` require authentication.
 | POST | `/api/login` | Authenticate user |
 | GET | `/api/logout` | Clear session |
 | POST | `/api/wifi` | Update WiFi settings |
-| POST | `/api/location` | Update location |
+| POST | `/api/location` | Update location and timezone |
 | POST | `/api/units` | Update display units |
 | POST | `/api/password` | Change admin password |
 | POST | `/api/mdns` | Enable/disable mDNS |
 | POST | `/api/hostname` | Change mDNS hostname |
+| POST | `/api/firmware` | Upload firmware file (multipart/form-data) |
+| GET | `/api/firmware/status` | Get firmware upload status |
 | POST | `/api/reboot` | Reboot device |
 | POST | `/api/reset` | Factory reset |
 
@@ -206,15 +220,35 @@ All endpoints except `/` and `/api/login` require authentication.
 - Use AP mode to reconfigure
 
 ### Button Not Working
-- Verify GPIO 17 is available on your board
-- Check button wiring (connect between GPIO 17 and GND)
-- Hold button for full 5 seconds
-- Check Serial Monitor for press messages
+- Verify GPIO 21 is available on your board
+- Check button wiring (connect between GPIO 21 and GND)
+- Hold button for full 5 seconds (factory reset)
+- Check Serial Monitor (115200 baud) for button press messages
+- Firmware upload requires active web interface and proper authentication
 
 ### Display Issues
 - Try power cycle
 - Check display connections (SPI: rst=5, dc=4, cs=3, busy=6, sck=2, mosi=1)
 - Verify display library version
+
+### Firmware Update Issues
+- **Upload Failed**: Check serial monitor (115200 baud) for "OTA:" messages
+- **Size Mismatch**: Ensure uploading a `.bin` file (not `.hex` or `.elf`)
+- **Connection Reset**: Device may have rebooted during upload - check if new firmware is running
+- **File Not Found**: Verify file path and extension is `.bin`
+- **Authentication Required**: Ensure you're logged in to the web interface before uploading
+- **Monitor Progress**: Open browser console (F12) and serial monitor to see upload progress
+
+**Serial Output During Successful Firmware Update**:
+```
+OTA: Firmware upload request received
+OTA: Upload started, filename: weather_station.ino.bin
+OTA: Firmware update started
+OTA: Received XXXX bytes
+OTA: Upload complete, received XXXXX bytes
+OTA: All data received, finalizing update...
+OTA: Update successful, rebooting in 1 second...
+```
 
 ## Security Considerations
 
@@ -228,11 +262,20 @@ All endpoints except `/` and `/api/login` require authentication.
 - Suitable for home/private network use
 - **Not recommended for public internet exposure**
 
+## Recent Updates
+
+**v2.0.0** (Current):
+- ✅ OTA firmware updates via web interface
+- ✅ Automatic DST detection with IANA timezone support
+- ✅ AP mode auto-reboot after 5 minutes
+- ✅ Button GPIO changed to GPIO 21 with factory reset support
+- ✅ Current timezone display in status bar
+- ✅ Improved web UI with progress indicators
+
 ## Future Enhancements
 
 Potential features for future development:
 - HTTPS support with self-signed certificates
-- OTA firmware updates
 - Weather history and graphing
 - Deep sleep mode for battery operation
 - Captive portal for AP mode
@@ -240,6 +283,8 @@ Potential features for future development:
 - Multiple weather API sources
 - Alert notifications
 - Home automation integration (MQTT)
+- Rollback functionality for firmware updates
+- Update scheduling and automatic updates
 
 ## License
 
@@ -257,6 +302,7 @@ For issues, questions, or contributions, please open an issue on the GitHub repo
 
 ---
 
-**Version**: 1.0.0
-**Last Updated**: 2025-11-02
+**Version**: 2.0.0
+**Last Updated**: 2025-11-06
 **Hardware**: Heltec ESP32 VME290 with E-ink display
+**Status**: Production Ready
